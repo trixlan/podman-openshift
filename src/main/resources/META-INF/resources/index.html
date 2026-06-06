@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Productos API</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --primary: #4695EB;
+      --primary-dark: #2d7dd2;
+      --danger: #e53e3e;
+      --danger-dark: #c53030;
+      --success: #38a169;
+      --warning: #d69e2e;
+      --bg: #f0f4f8;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #2d3748;
+      --muted: #718096;
+      --radius: 8px;
+      --shadow: 0 1px 3px rgba(0,0,0,.12), 0 1px 2px rgba(0,0,0,.08);
+      --shadow-lg: 0 4px 12px rgba(0,0,0,.15);
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--primary);
+      color: white;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow-lg);
+    }
+    header h1 { font-size: 1.4rem; font-weight: 600; }
+    header .subtitle { font-size: .85rem; opacity: .85; }
+    .count-badge {
+      background: rgba(255,255,255,.25);
+      border: 1px solid rgba(255,255,255,.4);
+      border-radius: 20px;
+      padding: 4px 14px;
+      font-size: .85rem;
+      font-weight: 600;
+    }
+
+    /* ── Tabs ── */
+    .tabs-bar {
+      background: white;
+      border-bottom: 2px solid var(--border);
+      display: flex;
+      padding: 0 24px;
+      gap: 4px;
+    }
+    .tab-btn {
+      padding: 12px 20px;
+      border: none;
+      background: none;
+      font-size: .92rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      margin-bottom: -2px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      transition: color .15s;
+    }
+    .tab-btn:hover { color: var(--primary); }
+    .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* ── CRUD Layout ── */
+    .crud-container {
+      max-width: 1100px;
+      margin: 24px auto;
+      padding: 0 16px;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 760px) {
+      .crud-container { grid-template-columns: 1fr; }
+    }
+
+    /* ── Card ── */
+    .card {
+      background: var(--card);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: .95rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-header-left { display: flex; align-items: center; gap: 8px; }
+    .card-body { padding: 18px; }
+
+    /* ── Form ── */
+    .form-group { margin-bottom: 14px; }
+    label {
+      display: block;
+      font-size: .82rem;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+      margin-bottom: 5px;
+    }
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: .95rem;
+      transition: border-color .2s, box-shadow .2s;
+      outline: none;
+    }
+    input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(70,149,235,.2);
+    }
+
+    /* ── Buttons ── */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 18px;
+      border: none;
+      border-radius: 6px;
+      font-size: .9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s, transform .1s;
+    }
+    .btn:active { transform: scale(.97); }
+    .btn-primary   { background: var(--primary); color: white; }
+    .btn-primary:hover   { background: var(--primary-dark); }
+    .btn-danger    { background: var(--danger);  color: white; padding: 5px 10px; font-size: .8rem; }
+    .btn-danger:hover    { background: var(--danger-dark); }
+    .btn-edit      { background: #edf2ff; color: var(--primary); padding: 5px 10px; font-size: .8rem; }
+    .btn-edit:hover      { background: #dbeafe; }
+    .btn-secondary { background: var(--border); color: var(--text); }
+    .btn-secondary:hover { background: #cbd5e0; }
+    .btn-full { width: 100%; justify-content: center; }
+    .btn-row  { display: flex; gap: 8px; }
+    .btn-sm   { padding: 5px 12px; font-size: .82rem; }
+
+    /* ── Table ── */
+    .table-wrapper { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    thead th {
+      background: #f7fafc;
+      padding: 10px 14px;
+      text-align: left;
+      font-size: .78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: var(--muted);
+      border-bottom: 2px solid var(--border);
+    }
+    tbody tr { border-bottom: 1px solid var(--border); transition: background .12s; }
+    tbody tr:last-child { border-bottom: none; }
+    tbody tr:hover { background: #f7fafc; }
+    td { padding: 10px 14px; vertical-align: middle; }
+    .td-actions { white-space: nowrap; }
+
+    .price { font-weight: 700; color: var(--success); }
+    .stock-chip {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 20px;
+      font-size: .78rem;
+      font-weight: 700;
+    }
+    .stock-ok  { background: #c6f6d5; color: #276749; }
+    .stock-low { background: #fefcbf; color: #975a16; }
+    .stock-out { background: #fed7d7; color: #9b2c2c; }
+
+    /* ── Empty / loading ── */
+    .empty {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--muted);
+      font-size: .95rem;
+    }
+    .spinner {
+      display: inline-block;
+      width: 20px; height: 20px;
+      border: 3px solid var(--border);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      vertical-align: middle;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed;
+      bottom: 24px; right: 24px;
+      padding: 12px 20px;
+      border-radius: 8px;
+      color: white;
+      font-weight: 600;
+      font-size: .9rem;
+      box-shadow: var(--shadow-lg);
+      transform: translateY(80px);
+      opacity: 0;
+      transition: transform .3s ease, opacity .3s ease;
+      z-index: 9999;
+      max-width: 320px;
+    }
+    #toast.show { transform: translateY(0); opacity: 1; }
+    #toast.ok  { background: var(--success); }
+    #toast.err { background: var(--danger); }
+
+    /* ── Mode pill ── */
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #ebf8ff;
+      color: var(--primary-dark);
+      border: 1px solid #bee3f8;
+      border-radius: 20px;
+      padding: 4px 12px;
+      font-size: .8rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .mode-pill.editing { background: #fffbeb; color: var(--warning); border-color: #fbd38d; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+    /* ── Docs tab ── */
+    .docs-container {
+      max-width: 860px;
+      margin: 32px auto;
+      padding: 0 16px;
+    }
+    .docs-container h2 {
+      font-size: 1.1rem;
+      margin: 28px 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--primary);
+      color: var(--text);
+    }
+    .docs-container p { margin-bottom: 14px; line-height: 1.6; color: var(--muted); }
+    .docs-container code {
+      background: #edf2ff;
+      color: var(--primary-dark);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: monospace;
+      font-size: .9em;
+    }
+    .docs-container pre {
+      background: #1e1e1e;
+      color: #d4d4d4;
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: .88rem;
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+    .docs-table { border-collapse: collapse; width: 100%; margin-bottom: 20px; font-size: .9rem; }
+    .docs-table th, .docs-table td { border: 1px solid var(--border); padding: 10px 14px; text-align: left; }
+    .docs-table th { background: var(--primary); color: white; font-weight: 600; }
+    .docs-table tr:nth-child(even) { background: #f7fafc; }
+
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; color: white; font-size: .8em; font-weight: bold; }
+    .get    { background: #61affe; }
+    .post   { background: #49cc90; }
+    .put    { background: #fca130; }
+    .delete { background: #f93e3e; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Productos API</h1>
+    <div class="subtitle">Quarkus 3.8 · PostgreSQL</div>
+  </div>
+  <div class="count-badge" id="count-badge">— productos</div>
+</header>
+
+<!-- ── Pestañas ── -->
+<div class="tabs-bar">
+  <button class="tab-btn active" data-tab="crud">
+    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+    Catálogo
+  </button>
+  <button class="tab-btn" data-tab="docs">
+    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+    Documentación
+  </button>
+</div>
+
+<!-- ══════════════ PESTAÑA 1: CRUD ══════════════ -->
+<div id="tab-crud" class="tab-content active">
+  <div class="crud-container">
+
+    <!-- Formulario -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-left">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span id="form-title">Nuevo producto</span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="mode-indicator" class="mode-pill">
+          <span class="dot"></span> Modo creación
+        </div>
+
+        <form id="producto-form" novalidate>
+          <input type="hidden" id="producto-id">
+
+          <div class="form-group">
+            <label for="nombre">Nombre *</label>
+            <input type="text" id="nombre" placeholder="Ej: Laptop Dell XPS" required>
+          </div>
+          <div class="form-group">
+            <label for="descripcion">Descripción</label>
+            <input type="text" id="descripcion" placeholder="Descripción opcional">
+          </div>
+          <div class="form-group">
+            <label for="precio">Precio *</label>
+            <input type="number" id="precio" placeholder="0.00" min="0" step="0.01" required>
+          </div>
+          <div class="form-group">
+            <label for="stock">Stock</label>
+            <input type="number" id="stock" placeholder="0" min="0" step="1" value="0">
+          </div>
+
+          <div class="btn-row">
+            <button type="submit" class="btn btn-primary btn-full" id="submit-btn">
+              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+              Guardar
+            </button>
+            <button type="button" class="btn btn-secondary" id="cancel-btn" style="display:none">
+              Cancelar
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Tabla -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-header-left">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+          Catálogo de productos
+        </div>
+        <button class="btn btn-secondary btn-sm" id="refresh-btn">
+          <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          Recargar
+        </button>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Nombre</th><th>Descripción</th>
+              <th>Precio</th><th>Stock</th><th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="tabla-body">
+            <tr><td colspan="6" class="empty"><span class="spinner"></span> Cargando...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ══════════════ PESTAÑA 2: DOCS ══════════════ -->
+<div id="tab-docs" class="tab-content">
+  <div class="docs-container">
+    <p>API REST desarrollada con <strong>Quarkus 3.8</strong> + <strong>PostgreSQL</strong>. Diseñada para correr en <strong>Podman</strong> localmente y desplegarse en <strong>OpenShift</strong>.</p>
+
+    <h2>Endpoints</h2>
+    <table class="docs-table">
+      <tr><th>Método</th><th>URL</th><th>Descripción</th></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/productos</code></td>        <td>Listar todos los productos</td></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/productos/{id}</code></td>   <td>Obtener producto por ID</td></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/productos/count</code></td>  <td>Contar productos</td></tr>
+      <tr><td><span class="badge post">POST</span></td>  <td><code>/productos</code></td>        <td>Crear producto</td></tr>
+      <tr><td><span class="badge put">PUT</span></td>    <td><code>/productos/{id}</code></td>   <td>Actualizar producto</td></tr>
+      <tr><td><span class="badge delete">DELETE</span></td><td><code>/productos/{id}</code></td><td>Eliminar producto</td></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/health</code></td>           <td>Estado general de la app</td></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/health/live</code></td>      <td>Liveness probe (OpenShift)</td></tr>
+      <tr><td><span class="badge get">GET</span></td>    <td><code>/health/ready</code></td>     <td>Readiness probe (OpenShift)</td></tr>
+    </table>
+
+    <h2>Modelo de datos</h2>
+    <table class="docs-table">
+      <tr><th>Campo</th><th>Tipo</th><th>Requerido</th><th>Descripción</th></tr>
+      <tr><td><code>id</code></td>          <td>Long</td>    <td>Auto</td> <td>Identificador único (generado)</td></tr>
+      <tr><td><code>nombre</code></td>      <td>String</td>  <td>Sí</td>   <td>Nombre del producto</td></tr>
+      <tr><td><code>descripcion</code></td> <td>String</td>  <td>No</td>   <td>Descripción opcional</td></tr>
+      <tr><td><code>precio</code></td>      <td>Double</td>  <td>Sí</td>   <td>Precio unitario</td></tr>
+      <tr><td><code>stock</code></td>       <td>Integer</td> <td>No</td>   <td>Unidades disponibles</td></tr>
+    </table>
+
+    <h2>Ejemplo: Crear un producto</h2>
+    <pre>curl -X POST http://localhost:8080/productos \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre": "Laptop",
+    "descripcion": "Laptop de alto rendimiento",
+    "precio": 15000.00,
+    "stock": 10
+  }'</pre>
+
+    <h2>Ejemplo: Actualizar un producto</h2>
+    <pre>curl -X PUT http://localhost:8080/productos/1 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre": "Laptop Pro",
+    "precio": 18000.00,
+    "stock": 5
+  }'</pre>
+
+    <h2>Ejemplo: Eliminar un producto</h2>
+    <pre>curl -X DELETE http://localhost:8080/productos/1</pre>
+
+    <h2>Health check</h2>
+    <pre>curl http://localhost:8080/health</pre>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+  const API = '/productos';
+  const $ = id => document.getElementById(id);
+  let editingId = null;
+
+  // ── Navegación entre pestañas ────────────────────────────────
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+    });
+  });
+
+  // ── Toast ────────────────────────────────────────────────────
+  function toast(msg, type = 'ok') {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = `show ${type}`;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.className = ''; }, 3000);
+  }
+
+  function stockClass(n) {
+    if (n == null || n <= 0) return 'stock-out';
+    if (n <= 5) return 'stock-low';
+    return 'stock-ok';
+  }
+
+  function fmt(n) {
+    return Number(n).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
+  }
+
+  // ── Cargar tabla ─────────────────────────────────────────────
+  async function cargarProductos() {
+    const tbody = $('tabla-body');
+    tbody.innerHTML = '<tr><td colspan="6" class="empty"><span class="spinner"></span> Cargando...</td></tr>';
+
+    try {
+      const [productos, count] = await Promise.all([
+        fetch(API).then(r => r.json()),
+        fetch(`${API}/count`).then(r => r.json())
+      ]);
+
+      $('count-badge').textContent = `${count} producto${count !== 1 ? 's' : ''}`;
+
+      if (!productos.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty">No hay productos. ¡Crea el primero!</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = productos.map(p => `
+        <tr>
+          <td><strong>${p.id}</strong></td>
+          <td>${p.nombre}</td>
+          <td style="color:var(--muted)">${p.descripcion ?? '—'}</td>
+          <td class="price">${fmt(p.precio)}</td>
+          <td><span class="stock-chip ${stockClass(p.stock)}">${p.stock ?? 0}</span></td>
+          <td class="td-actions">
+            <button class="btn btn-edit"   onclick="iniciarEdicion(${p.id})">Editar</button>
+            <button class="btn btn-danger" onclick="eliminarProducto(${p.id}, '${p.nombre.replace(/'/g,"\\'")}')">Borrar</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">⚠ No se pudo conectar con la API.</td></tr>';
+      toast('Error al cargar productos', 'err');
+    }
+  }
+
+  // ── Guardar (crear o actualizar) ─────────────────────────────
+  $('producto-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const nombre = $('nombre').value.trim();
+    const precio = parseFloat($('precio').value);
+
+    if (!nombre)       { toast('El nombre es obligatorio', 'err'); return; }
+    if (isNaN(precio)) { toast('El precio es obligatorio', 'err'); return; }
+
+    const body = {
+      nombre,
+      descripcion: $('descripcion').value.trim() || null,
+      precio,
+      stock: parseInt($('stock').value) || 0
+    };
+
+    const esEdicion = !!editingId;
+    try {
+      const res = await fetch(esEdicion ? `${API}/${editingId}` : API, {
+        method: esEdicion ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) throw new Error(res.status);
+      toast(esEdicion ? 'Producto actualizado' : 'Producto creado');
+      resetForm();
+      cargarProductos();
+    } catch {
+      toast('Error al guardar el producto', 'err');
+    }
+  });
+
+  // ── Editar ───────────────────────────────────────────────────
+  async function iniciarEdicion(id) {
+    try {
+      const p = await fetch(`${API}/${id}`).then(r => r.json());
+      editingId = id;
+      $('nombre').value      = p.nombre;
+      $('descripcion').value = p.descripcion ?? '';
+      $('precio').value      = p.precio;
+      $('stock').value       = p.stock ?? 0;
+
+      $('form-title').textContent = `Editando #${id}`;
+      $('submit-btn').innerHTML = `
+        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+        Actualizar
+      `;
+      $('cancel-btn').style.display = '';
+      const pill = $('mode-indicator');
+      pill.className = 'mode-pill editing';
+      pill.innerHTML = '<span class="dot"></span> Modo edición';
+      $('nombre').focus();
+    } catch {
+      toast('Error al cargar el producto', 'err');
+    }
+  }
+
+  // ── Eliminar ─────────────────────────────────────────────────
+  async function eliminarProducto(id, nombre) {
+    if (!confirm(`¿Eliminar "${nombre}"?`)) return;
+    try {
+      const res = await fetch(`${API}/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(res.status);
+      toast(`"${nombre}" eliminado`);
+      cargarProductos();
+    } catch {
+      toast('Error al eliminar', 'err');
+    }
+  }
+
+  // ── Reset form ───────────────────────────────────────────────
+  function resetForm() {
+    editingId = null;
+    $('producto-form').reset();
+    $('stock').value = 0;
+    $('form-title').textContent = 'Nuevo producto';
+    $('submit-btn').innerHTML = `
+      <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+      Guardar
+    `;
+    $('cancel-btn').style.display = 'none';
+    const pill = $('mode-indicator');
+    pill.className = 'mode-pill';
+    pill.innerHTML = '<span class="dot"></span> Modo creación';
+  }
+
+  $('cancel-btn').addEventListener('click', resetForm);
+  $('refresh-btn').addEventListener('click', cargarProductos);
+
+  cargarProductos();
+</script>
+</body>
+</html>

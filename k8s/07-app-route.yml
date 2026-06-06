@@ -1,0 +1,16 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: productos-api
+  namespace: productos-demo
+  labels:
+    app: productos-api
+spec:
+  to:
+    kind: Service
+    name: productos-api
+  port:
+    targetPort: 8080
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

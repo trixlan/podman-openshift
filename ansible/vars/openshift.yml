@@ -1,0 +1,25 @@
+---
+project_dir: "{{ playbook_dir }}/.."
+
+app_name:    productos-api
+app_version: latest
+
+# ── Imagen ───────────────────────────────────────────────────────
+# Opción A: Quay.io
+image_registry:   quay.io
+image_namespace:  TU_USUARIO        # <-- cambiar
+
+# Opción B: Registry interno de OpenShift (descomentar y ajustar)
+# image_registry:  image-registry.openshift-image-registry.svc:5000
+# image_namespace: "{{ oc_namespace }}"
+
+# Las credenciales se leen de variables de entorno para no guardarlas en el archivo
+registry_user:     "{{ lookup('env', 'REGISTRY_USER') }}"
+registry_password: "{{ lookup('env', 'REGISTRY_PASSWORD') }}"
+
+# ── OpenShift ────────────────────────────────────────────────────
+oc_server:    "https://api.TU_CLUSTER.com:6443"  # <-- cambiar
+oc_namespace: productos-demo
+
+# Token leído de variable de entorno: export OC_TOKEN=$(oc whoami -t)
+oc_token: "{{ lookup('env', 'OC_TOKEN') }}"

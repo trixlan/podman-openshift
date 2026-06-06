@@ -1,0 +1,174 @@
+---
+# =============================================================================
+# Playbook: Deploy en OpenShift desde CLI
+#
+# Variables de entorno requeridas antes de ejecutar:
+#   export REGISTRY_USER=tu_usuario
+#   export REGISTRY_PASSWORD=tu_password
+#   export OC_TOKEN=$(oc whoami -t)
+#
+# Uso:
+#   ansible-playbook ansible/openshift.yml
+#   ansible-playbook ansible/openshift.yml -e "app_version=1.2.0"
+# =============================================================================
+- name: Deploy Productos API en OpenShift
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/openshift.yml
+
+  vars:
+    full_image: "{{ image_registry }}/{{ image_namespace }}/{{ app_name }}:{{ app_version }}"
+
+  tasks:
+
+    # ── 1. Verificar prerrequisitos ──────────────────────────────
+    - name: Verificar variables de entorno obligatorias
+      ansible.builtin.fail:
+        msg: "Falta la variable de entorno '{{ item }}'. Ejecútala antes de lanzar el playbook."
+      when: lookup('env', item) == ''
+      loop:
+        - REGISTRY_USER
+        - REGISTRY_PASSWORD
+        - OC_TOKEN
+
+    - name: Verificar Maven
+      ansible.builtin.command: mvn -version
+      changed_when: false
+      failed_when: false
+      register: mvn_check
+
+    - name: Verificar Podman
+      ansible.builtin.command: podman version
+      changed_when: false
+      register: podman_check
+      failed_when: podman_check.rc != 0
+
+    - name: Verificar oc CLI
+      ansible.builtin.command: oc version --client
+      changed_when: false
+      register: oc_check
+      failed_when: oc_check.rc != 0
+
+    - name: Prerrequisitos OK
+      ansible.builtin.debug:
+        msg: "Maven, Podman y oc CLI encontrados"
+
+    # ── 2. Compilar ─────────────────────────────────────────────
+    - name: Compilar aplicación con Maven
+      ansible.builtin.command:
+        cmd: mvn package -DskipTests
+        chdir: "{{ project_dir }}"
+
+    - name: Verificar artefacto generado
+      ansible.builtin.stat:
+        path: "{{ project_dir }}/target/quarkus-app/quarkus-run.jar"
+      register: jar_stat
+      failed_when: not jar_stat.stat.exists
+
+    # ── 3. Construir y subir imagen ──────────────────────────────
+    - name: Construir imagen de contenedor
+      ansible.builtin.command:
+        cmd: podman build -f src/main/docker/Dockerfile.jvm -t {{ full_image }} .
+        chdir: "{{ project_dir }}"
+
+    - name: Login en el registry de imágenes
+      ansible.builtin.command:
+        cmd: podman login {{ image_registry }} -u {{ registry_user }} -p {{ registry_password }}
+      no_log: true
+
+    - name: Push de la imagen al registry
+      ansible.builtin.command:
+        cmd: podman push {{ full_image }}
+
+    - name: Imagen subida
+      ansible.builtin.debug:
+        msg: "Imagen disponible en: {{ full_image }}"
+
+    # ── 4. Conectar a OpenShift ──────────────────────────────────
+    - name: Login en OpenShift
+      ansible.builtin.command:
+        cmd: oc login --token={{ oc_token }} --server={{ oc_server }}
+      no_log: true
+
+    - name: Crear proyecto (ignorar si ya existe)
+      ansible.builtin.command:
+        cmd: oc new-project {{ oc_namespace }}
+      register: new_project
+      failed_when:
+        - new_project.rc != 0
+        - '"already exists" not in new_project.stderr'
+      changed_when: new_project.rc == 0
+
+    - name: Seleccionar proyecto
+      ansible.builtin.command:
+        cmd: oc project {{ oc_namespace }}
+      changed_when: false
+
+    # ── 5. Aplicar manifiestos ───────────────────────────────────
+    - name: Aplicar Secret y PVC
+      ansible.builtin.command:
+        cmd: oc apply -f k8s/{{ item }}
+        chdir: "{{ project_dir }}"
+      loop:
+        - 01-secret.yml
+        - 02-postgres-pvc.yml
+
+    - name: Desplegar PostgreSQL (Deployment + Service)
+      ansible.builtin.command:
+        cmd: oc apply -f k8s/{{ item }}
+        chdir: "{{ project_dir }}"
+      loop:
+        - 03-postgres-deployment.yml
+        - 04-postgres-service.yml
+
+    - name: Esperar a que PostgreSQL esté listo
+      ansible.builtin.command:
+        cmd: oc rollout status deployment/postgres -n {{ oc_namespace }} --timeout=120s
+      register: pg_rollout
+      changed_when: false
+
+    - name: Desplegar la aplicación (Deployment + Service + Route)
+      ansible.builtin.command:
+        cmd: oc apply -f k8s/{{ item }}
+        chdir: "{{ project_dir }}"
+      loop:
+        - 05-app-deployment.yml
+        - 06-app-service.yml
+        - 07-app-route.yml
+
+    # ── 6. Actualizar imagen en el deployment ────────────────────
+    - name: Actualizar imagen del deployment al valor actual
+      ansible.builtin.command:
+        cmd: >
+          oc set image deployment/{{ app_name }}
+          {{ app_name }}={{ full_image }}
+          -n {{ oc_namespace }}
+      changed_when: true
+
+    # ── 7. Esperar rollout de la app ─────────────────────────────
+    - name: Esperar rollout de la aplicación (hasta 2 min)
+      ansible.builtin.command:
+        cmd: oc rollout status deployment/{{ app_name }} -n {{ oc_namespace }} --timeout=120s
+      register: app_rollout
+      changed_when: false
+
+    # ── 8. Obtener URL pública ───────────────────────────────────
+    - name: Obtener host de la Route
+      ansible.builtin.command:
+        cmd: oc get route {{ app_name }} -n {{ oc_namespace }} -o jsonpath='{.spec.host}'
+      register: route_host
+      changed_when: false
+
+    # ── 9. Resultado ─────────────────────────────────────────────
+    - name: Deploy completado
+      ansible.builtin.debug:
+        msg:
+          - "Deploy en OpenShift exitoso"
+          - "Namespace:   {{ oc_namespace }}"
+          - "Imagen:      {{ full_image }}"
+          - "URL pública: https://{{ route_host.stdout }}"
+          - "UI:          https://{{ route_host.stdout }}/index.html"
+          - "Health:      https://{{ route_host.stdout }}/health"

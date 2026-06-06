@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: productos-api
+  namespace: productos-demo
+  labels:
+    app: productos-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: productos-api
+  template:
+    metadata:
+      labels:
+        app: productos-api
+    spec:
+      containers:
+        - name: productos-api
+          # Reemplaza con tu imagen: quay.io/TU_USUARIO/productos-api:latest
+          # o la ruta del registry interno de OpenShift
+          image: quay.io/USUARIO/productos-api:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: DB_URL
+              value: "jdbc:postgresql://postgres:5432/productosdb"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: DB_PASSWORD
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 30

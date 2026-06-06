@@ -1,0 +1,99 @@
+---
+# =============================================================================
+# Playbook: Deploy local con Podman
+# Uso:  ansible-playbook ansible/local.yml
+# =============================================================================
+- name: Deploy Productos API en Podman (local)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - vars/local.yml
+
+  tasks:
+
+    # ── 1. Verificar prerrequisitos ──────────────────────────────
+    - name: Verificar Java
+      ansible.builtin.command: java -version
+      register: java_check
+      changed_when: false
+      failed_when: java_check.rc != 0
+
+    - name: Verificar Maven
+      ansible.builtin.command: mvn -version
+      register: mvn_check
+      changed_when: false
+      failed_when: mvn_check.rc != 0
+
+    - name: Verificar Podman
+      ansible.builtin.command: podman version
+      register: podman_check
+      changed_when: false
+      failed_when: podman_check.rc != 0
+
+    - name: Verificar podman-compose
+      ansible.builtin.command: podman-compose version
+      register: compose_check
+      changed_when: false
+      failed_when: compose_check.rc != 0
+
+    - name: Prerrequisitos OK
+      ansible.builtin.debug:
+        msg: "Java, Maven, Podman y podman-compose encontrados"
+
+    # ── 2. Compilar ─────────────────────────────────────────────
+    - name: Compilar aplicación con Maven
+      ansible.builtin.command:
+        cmd: mvn package -DskipTests
+        chdir: "{{ project_dir }}"
+      register: mvn_build
+
+    - name: Verificar que el artefacto existe
+      ansible.builtin.stat:
+        path: "{{ project_dir }}/target/quarkus-app/quarkus-run.jar"
+      register: jar_stat
+      failed_when: not jar_stat.stat.exists
+
+    # ── 3. Construir imagen ──────────────────────────────────────
+    - name: Construir imagen de contenedor
+      ansible.builtin.command:
+        cmd: podman build -f src/main/docker/Dockerfile.jvm -t {{ app_image }}:{{ app_version }} .
+        chdir: "{{ project_dir }}"
+
+    - name: Verificar imagen creada
+      ansible.builtin.command:
+        cmd: podman image exists {{ app_image }}:{{ app_version }}
+      changed_when: false
+
+    # ── 4. Detener servicios anteriores ─────────────────────────
+    - name: Detener contenedores existentes (si los hay)
+      ansible.builtin.command:
+        cmd: podman-compose down
+        chdir: "{{ project_dir }}"
+      ignore_errors: true
+      changed_when: false
+
+    # ── 5. Levantar con podman-compose ───────────────────────────
+    - name: Levantar servicios con podman-compose
+      ansible.builtin.command:
+        cmd: podman-compose up -d
+        chdir: "{{ project_dir }}"
+
+    # ── 6. Esperar a que la app esté lista ───────────────────────
+    - name: Esperar health check (hasta 90 s)
+      ansible.builtin.uri:
+        url: "http://localhost:{{ app_port }}/health/ready"
+        status_code: 200
+      register: health
+      until: health.status == 200
+      retries: 18
+      delay: 5
+
+    # ── 7. Resultado ─────────────────────────────────────────────
+    - name: Deploy completado
+      ansible.builtin.debug:
+        msg:
+          - "Aplicación disponible en:  http://localhost:{{ app_port }}"
+          - "UI:                         http://localhost:{{ app_port }}/index.html"
+          - "Health:                     http://localhost:{{ app_port }}/health"

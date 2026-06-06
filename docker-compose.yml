@@ -1,0 +1,39 @@
+version: "3.8"
+
+# Funciona con: podman-compose up -d
+# También compatible con: docker compose up -d
+
+services:
+
+  postgres:
+    image: docker.io/postgres:15-alpine
+    container_name: productos-postgres
+    environment:
+      POSTGRES_DB: productosdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    image: localhost/productos-api:latest
+    container_name: productos-app
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/productosdb
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
