@@ -1,7 +1,7 @@
 ---
 # =============================================================================
 # Playbook: Deploy local con Podman
-# Uso:  ansible-playbook ansible/local.yml
+# Uso: ansible-playbook ansible/local.yml
 # =============================================================================
 - name: Deploy Productos API en Podman (local)
   hosts: localhost
@@ -16,38 +16,26 @@
     # ── 1. Verificar prerrequisitos ──────────────────────────────
     - name: Verificar Java
       ansible.builtin.command: java -version
-      register: java_check
       changed_when: false
-      failed_when: java_check.rc != 0
 
     - name: Verificar Maven
       ansible.builtin.command: mvn -version
-      register: mvn_check
       changed_when: false
-      failed_when: mvn_check.rc != 0
 
     - name: Verificar Podman
       ansible.builtin.command: podman version
-      register: podman_check
       changed_when: false
-      failed_when: podman_check.rc != 0
 
     - name: Verificar podman-compose
       ansible.builtin.command: podman-compose version
-      register: compose_check
       changed_when: false
-      failed_when: compose_check.rc != 0
-
-    - name: Prerrequisitos OK
-      ansible.builtin.debug:
-        msg: "Java, Maven, Podman y podman-compose encontrados"
 
     # ── 2. Compilar ─────────────────────────────────────────────
+    # No existe módulo Ansible para Maven, command es correcto aquí
     - name: Compilar aplicación con Maven
       ansible.builtin.command:
         cmd: mvn package -DskipTests
         chdir: "{{ project_dir }}"
-      register: mvn_build
 
     - name: Verificar que el artefacto existe
       ansible.builtin.stat:
@@ -55,18 +43,19 @@
       register: jar_stat
       failed_when: not jar_stat.stat.exists
 
-    # ── 3. Construir imagen ──────────────────────────────────────
+    # ── 3. Imagen — módulo podman_image ─────────────────────────
+    # Idempotente: solo reconstruye si cambia el contexto
     - name: Construir imagen de contenedor
-      ansible.builtin.command:
-        cmd: podman build -f src/main/docker/Dockerfile.jvm -t {{ app_image }}:{{ app_version }} .
-        chdir: "{{ project_dir }}"
+      containers.podman.podman_image:
+        name: "{{ app_image }}"
+        tag: "{{ app_version }}"
+        path: "{{ project_dir }}"
+        build:
+          file: "{{ project_dir }}/src/main/docker/Dockerfile.jvm"
+        state: build
 
-    - name: Verificar imagen creada
-      ansible.builtin.command:
-        cmd: podman image exists {{ app_image }}:{{ app_version }}
-      changed_when: false
-
-    # ── 4. Detener servicios anteriores ─────────────────────────
+    # ── 4. Detener contenedores anteriores ───────────────────────
+    # podman-compose no tiene módulo Ansible, command es la única opción
     - name: Detener contenedores existentes (si los hay)
       ansible.builtin.command:
         cmd: podman-compose down
@@ -74,13 +63,14 @@
       ignore_errors: true
       changed_when: false
 
-    # ── 5. Levantar con podman-compose ───────────────────────────
+    # ── 5. Levantar servicios ────────────────────────────────────
     - name: Levantar servicios con podman-compose
       ansible.builtin.command:
         cmd: podman-compose up -d
         chdir: "{{ project_dir }}"
 
-    # ── 6. Esperar a que la app esté lista ───────────────────────
+    # ── 6. Health check — módulo uri ────────────────────────────
+    # uri maneja reintentos, timeouts y parseo de respuesta HTTP de forma nativa
     - name: Esperar health check (hasta 90 s)
       ansible.builtin.uri:
         url: "http://localhost:{{ app_port }}/health/ready"
@@ -95,5 +85,5 @@
       ansible.builtin.debug:
         msg:
           - "Aplicación disponible en:  http://localhost:{{ app_port }}"
-          - "UI:                         http://localhost:{{ app_port }}/index.html"
-          - "Health:                     http://localhost:{{ app_port }}/health"
+          - "UI:                        http://localhost:{{ app_port }}/index.html"
+          - "Health:                    http://localhost:{{ app_port }}/health"

@@ -1,8 +1,8 @@
 ---
 # =============================================================================
-# Playbook: Deploy en OpenShift desde CLI
+# Playbook: Deploy en OpenShift
 #
-# Variables de entorno requeridas antes de ejecutar:
+# Variables de entorno requeridas:
 #   export REGISTRY_USER=tu_usuario
 #   export REGISTRY_PASSWORD=tu_password
 #   export OC_TOKEN=$(oc whoami -t)
@@ -24,7 +24,7 @@
 
   tasks:
 
-    # ── 1. Verificar prerrequisitos ──────────────────────────────
+    # ── 1. Verificar variables de entorno ────────────────────────
     - name: Verificar variables de entorno obligatorias
       ansible.builtin.fail:
         msg: "Falta la variable de entorno '{{ item }}'. Ejecútala antes de lanzar el playbook."
@@ -34,29 +34,12 @@
         - REGISTRY_PASSWORD
         - OC_TOKEN
 
-    - name: Verificar Maven
-      ansible.builtin.command: mvn -version
-      changed_when: false
-      failed_when: false
-      register: mvn_check
-
-    - name: Verificar Podman
-      ansible.builtin.command: podman version
-      changed_when: false
-      register: podman_check
-      failed_when: podman_check.rc != 0
-
     - name: Verificar oc CLI
       ansible.builtin.command: oc version --client
       changed_when: false
-      register: oc_check
-      failed_when: oc_check.rc != 0
-
-    - name: Prerrequisitos OK
-      ansible.builtin.debug:
-        msg: "Maven, Podman y oc CLI encontrados"
 
     # ── 2. Compilar ─────────────────────────────────────────────
+    # No existe módulo Ansible para Maven, command es correcto aquí
     - name: Compilar aplicación con Maven
       ansible.builtin.command:
         cmd: mvn package -DskipTests
@@ -68,99 +51,130 @@
       register: jar_stat
       failed_when: not jar_stat.stat.exists
 
-    # ── 3. Construir y subir imagen ──────────────────────────────
+    # ── 3. Imagen — módulos podman_image y podman_login ─────────
     - name: Construir imagen de contenedor
-      ansible.builtin.command:
-        cmd: podman build -f src/main/docker/Dockerfile.jvm -t {{ full_image }} .
-        chdir: "{{ project_dir }}"
+      containers.podman.podman_image:
+        name: "{{ image_registry }}/{{ image_namespace }}/{{ app_name }}"
+        tag: "{{ app_version }}"
+        path: "{{ project_dir }}"
+        build:
+          file: "{{ project_dir }}/src/main/docker/Dockerfile.jvm"
+        state: build
 
+    # podman_login guarda las credenciales en el keystore local de Podman
     - name: Login en el registry de imágenes
-      ansible.builtin.command:
-        cmd: podman login {{ image_registry }} -u {{ registry_user }} -p {{ registry_password }}
-      no_log: true
+      containers.podman.podman_login:
+        registry: "{{ image_registry }}"
+        username: "{{ registry_user }}"
+        password: "{{ registry_password }}"
 
     - name: Push de la imagen al registry
-      ansible.builtin.command:
-        cmd: podman push {{ full_image }}
+      containers.podman.podman_image:
+        name: "{{ image_registry }}/{{ image_namespace }}/{{ app_name }}"
+        tag: "{{ app_version }}"
+        push: true
+        state: present
 
-    - name: Imagen subida
+    - name: Imagen publicada
       ansible.builtin.debug:
         msg: "Imagen disponible en: {{ full_image }}"
 
-    # ── 4. Conectar a OpenShift ──────────────────────────────────
+    # ── 4. Autenticación OpenShift ───────────────────────────────
+    # oc login genera ~/.kube/config que kubernetes.core.k8s usa automáticamente
     - name: Login en OpenShift
       ansible.builtin.command:
         cmd: oc login --token={{ oc_token }} --server={{ oc_server }}
       no_log: true
+      changed_when: true
 
-    - name: Crear proyecto (ignorar si ya existe)
-      ansible.builtin.command:
-        cmd: oc new-project {{ oc_namespace }}
-      register: new_project
-      failed_when:
-        - new_project.rc != 0
-        - '"already exists" not in new_project.stderr'
-      changed_when: new_project.rc == 0
+    # kubernetes.core.k8s es idempotente: no falla si el namespace ya existe
+    - name: Crear namespace/proyecto
+      kubernetes.core.k8s:
+        kind: Namespace
+        name: "{{ oc_namespace }}"
+        state: present
 
-    - name: Seleccionar proyecto
-      ansible.builtin.command:
-        cmd: oc project {{ oc_namespace }}
-      changed_when: false
-
-    # ── 5. Aplicar manifiestos ───────────────────────────────────
+    # ── 5. Aplicar manifiestos — módulo kubernetes.core.k8s ─────
+    # A diferencia de "oc apply", k8s compara el estado deseado vs real
+    # y solo aplica los cambios necesarios (idempotente)
     - name: Aplicar Secret y PVC
-      ansible.builtin.command:
-        cmd: oc apply -f k8s/{{ item }}
-        chdir: "{{ project_dir }}"
+      kubernetes.core.k8s:
+        src: "{{ project_dir }}/k8s/{{ item }}"
+        state: present
       loop:
         - 01-secret.yml
         - 02-postgres-pvc.yml
 
-    - name: Desplegar PostgreSQL (Deployment + Service)
-      ansible.builtin.command:
-        cmd: oc apply -f k8s/{{ item }}
-        chdir: "{{ project_dir }}"
+    - name: Desplegar PostgreSQL
+      kubernetes.core.k8s:
+        src: "{{ project_dir }}/k8s/{{ item }}"
+        state: present
       loop:
         - 03-postgres-deployment.yml
         - 04-postgres-service.yml
 
+    # wait + wait_condition reemplaza "oc rollout status" de forma declarativa
     - name: Esperar a que PostgreSQL esté listo
-      ansible.builtin.command:
-        cmd: oc rollout status deployment/postgres -n {{ oc_namespace }} --timeout=120s
-      register: pg_rollout
-      changed_when: false
+      kubernetes.core.k8s:
+        kind: Deployment
+        name: postgres
+        namespace: "{{ oc_namespace }}"
+        state: present
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 120
 
-    - name: Desplegar la aplicación (Deployment + Service + Route)
-      ansible.builtin.command:
-        cmd: oc apply -f k8s/{{ item }}
-        chdir: "{{ project_dir }}"
+    - name: Desplegar la aplicación
+      kubernetes.core.k8s:
+        src: "{{ project_dir }}/k8s/{{ item }}"
+        state: present
       loop:
         - 05-app-deployment.yml
         - 06-app-service.yml
         - 07-app-route.yml
 
-    # ── 6. Actualizar imagen en el deployment ────────────────────
-    - name: Actualizar imagen del deployment al valor actual
-      ansible.builtin.command:
-        cmd: >
-          oc set image deployment/{{ app_name }}
-          {{ app_name }}={{ full_image }}
-          -n {{ oc_namespace }}
-      changed_when: true
+    # ── 6. Actualizar imagen ─────────────────────────────────────
+    # Patch declarativo: reemplaza "oc set image deployment/..."
+    # Solo actualiza el campo image, deja el resto del Deployment intacto
+    - name: Actualizar imagen del deployment
+      kubernetes.core.k8s:
+        kind: Deployment
+        name: "{{ app_name }}"
+        namespace: "{{ oc_namespace }}"
+        merge_type: strategic-merge
+        definition:
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: "{{ app_name }}"
+                    image: "{{ full_image }}"
 
     # ── 7. Esperar rollout de la app ─────────────────────────────
-    - name: Esperar rollout de la aplicación (hasta 2 min)
-      ansible.builtin.command:
-        cmd: oc rollout status deployment/{{ app_name }} -n {{ oc_namespace }} --timeout=120s
-      register: app_rollout
-      changed_when: false
+    - name: Esperar que la aplicación esté lista
+      kubernetes.core.k8s:
+        kind: Deployment
+        name: "{{ app_name }}"
+        namespace: "{{ oc_namespace }}"
+        state: present
+        wait: true
+        wait_condition:
+          type: Available
+          status: "True"
+        wait_timeout: 120
 
-    # ── 8. Obtener URL pública ───────────────────────────────────
-    - name: Obtener host de la Route
-      ansible.builtin.command:
-        cmd: oc get route {{ app_name }} -n {{ oc_namespace }} -o jsonpath='{.spec.host}'
-      register: route_host
-      changed_when: false
+    # ── 8. Obtener URL — módulo k8s_info ────────────────────────
+    # k8s_info devuelve los recursos como objetos Python estructurados,
+    # sin tener que parsear la salida de "oc get route ..."
+    - name: Obtener información de la Route
+      kubernetes.core.k8s_info:
+        api_version: route.openshift.io/v1
+        kind: Route
+        name: "{{ app_name }}"
+        namespace: "{{ oc_namespace }}"
+      register: route_info
 
     # ── 9. Resultado ─────────────────────────────────────────────
     - name: Deploy completado
@@ -169,6 +183,6 @@
           - "Deploy en OpenShift exitoso"
           - "Namespace:   {{ oc_namespace }}"
           - "Imagen:      {{ full_image }}"
-          - "URL pública: https://{{ route_host.stdout }}"
-          - "UI:          https://{{ route_host.stdout }}/index.html"
-          - "Health:      https://{{ route_host.stdout }}/health"
+          - "URL pública: https://{{ route_info.resources[0].spec.host }}"
+          - "UI:          https://{{ route_info.resources[0].spec.host }}/index.html"
+          - "Health:      https://{{ route_info.resources[0].spec.host }}/health"
